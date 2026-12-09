@@ -29,8 +29,8 @@ generated sources are never stale; you rarely call it by hand.
 ## Testing
 
 ```bash
-pnpm test                # Server unit tests (1121 tests, 23 files) — node env
-pnpm run test:ui         # Widget tests under ui/ (436 tests, 10 files) — jsdom env
+pnpm test                # Server unit tests (1132 tests, 24 files) — node env
+pnpm run test:ui         # Widget tests under ui/ (447 tests, 10 files) — jsdom env
 pnpm run test:watch      # Run tests in watch mode
 pnpm run test:coverage   # Tests with V8 coverage report
 pnpm run test:integration # Integration tests (separate config, requires network)
@@ -42,7 +42,7 @@ not have one: `vitest.config.ts` (node, excludes `ui/**`) and
 `vitest.ui.config.ts` (jsdom, only `ui/**/*.test.ts`). `pnpm run check` runs
 both.
 
-The host-sim suite (`tests/host-sim/`, 25 specs in 4 files) is the third suite
+The host-sim suite (`tests/host-sim/`, 29 specs in 4 files) is the third suite
 and the only one outside vitest: Playwright mounts the *built* bundles in real
 iframes and drives them with real clicks, against a hand-rolled stub of the
 host side of the ext-apps postMessage protocol (`host-stub.ts`, injected via
@@ -300,7 +300,7 @@ Each tool lives in `src/tools/<name>.ts` and exports a `register<Name>Tool(serve
 - **Structured-content budget**: 45,000 characters of serialized `structuredContent` per search page (structured-search.ts `DEFAULT_STRUCTURED_CONTENT_BUDGET`, env `RIS_STRUCTURED_CONTENT_BUDGET`); a page over it is delivered at the next smaller RIS page size whose offset stays exact, never by cutting `documents[]`
 - **Document cache**: 10 entries / 1,000,000 characters / 10 min TTL per `registerAllTools()` call (document-cache.ts)
 - **Pagination**: 10/20/50/100 documents per page (mapped via `limitToDokumenteProSeite()` in types.ts)
-- **Allowed document hosts**: `data.bka.gv.at`, `www.ris.bka.gv.at`, `ris.bka.gv.at` (SSRF protection in client.ts)
+- **Allowed document hosts**: `data.bka.gv.at`, `www.ris.bka.gv.at`, `ris.bka.gv.at`, `ogd.ris.bka.gv.at` (SSRF protection in client.ts)
 
 ### Shared Vocabulary (`src/facets.ts`)
 

@@ -840,17 +840,37 @@ describe('Edge Case: URL Validation', () => {
     expect(isAllowedUrl('https://data.bka.gv.at/ris/api/v2.6/Bundesrecht')).toBe(true);
     expect(isAllowedUrl('https://www.ris.bka.gv.at/doc.html')).toBe(true);
     expect(isAllowedUrl('https://ris.bka.gv.at/Dokumente/test.html')).toBe(true);
+    expect(isAllowedUrl('https://ris.bka.gv.at:443/Dokumente/test.html')).toBe(true);
+    expect(
+      isAllowedUrl('https://ogd.ris.bka.gv.at/Dokumente/Bundesnormen/NOR40035992/NOR40035992.html'),
+    ).toBe(true);
+  });
+
+  it('should reject non-default ports on RIS domains', () => {
+    expect(isAllowedUrl('https://ris.bka.gv.at:8443/doc.html')).toBe(false);
+    expect(isAllowedUrl('https://ogd.ris.bka.gv.at:8080/doc.html')).toBe(false);
+    expect(isAllowedUrl('https://data.bka.gv.at:80/ris/api/v2.6/Bundesrecht')).toBe(false);
+  });
+
+  it('should reject URLs with embedded credentials (userinfo)', () => {
+    expect(isAllowedUrl('https://user:pass@ris.bka.gv.at/doc.html')).toBe(false);
+    expect(isAllowedUrl('https://user@ogd.ris.bka.gv.at/doc.html')).toBe(false);
+    expect(isAllowedUrl('https://:pass@data.bka.gv.at/doc.html')).toBe(false);
   });
 
   it('should reject HTTP (non-HTTPS) URLs', () => {
     expect(isAllowedUrl('http://data.bka.gv.at/ris/api/v2.6/Bundesrecht')).toBe(false);
     expect(isAllowedUrl('http://ris.bka.gv.at/doc.html')).toBe(false);
+    expect(
+      isAllowedUrl('http://ogd.ris.bka.gv.at/Dokumente/Bundesnormen/NOR40035992/NOR40035992.html'),
+    ).toBe(false);
   });
 
   it('should reject non-RIS domains', () => {
     expect(isAllowedUrl('https://evil.com/ris/api')).toBe(false);
     expect(isAllowedUrl('https://google.com')).toBe(false);
     expect(isAllowedUrl('https://data.bka.gv.at.evil.com/path')).toBe(false);
+    expect(isAllowedUrl('https://ogd.ris.bka.gv.at.evil.com/path')).toBe(false);
   });
 
   it('should reject invalid URLs', () => {
