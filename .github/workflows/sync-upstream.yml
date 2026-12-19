@@ -124,7 +124,8 @@ jobs:
           for f in .github/workflows/ci.yml .github/workflows/release.yml \
                    .github/workflows/deploy.yml Dockerfile package.json \
                    pnpm-lock.yaml src/fetch-context.ts \
-                   src/client.ts src/__tests__/security.e2e.test.ts; do
+                   src/client.ts src/http.ts \
+                   src/__tests__/security.e2e.test.ts; do
             git checkout "refs/upstream/$TAG" -- "$f" 2>/dev/null || git rm -q -f --ignore-unmatch "$f"
           done
 
