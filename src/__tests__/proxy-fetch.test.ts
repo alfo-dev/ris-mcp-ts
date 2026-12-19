@@ -1,5 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import type * as ProxyFetchModule from '../proxy-fetch.js';
+
 const mocks = vi.hoisted(() => ({
   undiciFetch: vi.fn(),
   proxyAgentCtor: vi.fn(),
@@ -16,7 +18,7 @@ vi.mock('undici', () => ({
 
 const ENV_VARS = ['HTTPS_PROXY', 'https_proxy', 'HTTP_PROXY', 'http_proxy'];
 
-async function load(): Promise<typeof import('../proxy-fetch.js')> {
+async function load(): Promise<typeof ProxyFetchModule> {
   vi.resetModules();
   return import('../proxy-fetch.js');
 }
