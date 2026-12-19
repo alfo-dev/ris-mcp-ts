@@ -60,31 +60,105 @@ if grep -qE '^  (publish-npm|publish-registry|build-image|deploy-gateway|deploy-
   die "release.yml: a dropped job is still present"
 fi
 
-# ── 5. Proxy: route RIS requests through src/proxy-fetch.ts ──────────────────
+# ── 5. Proxy: route every RIS request through src/proxy-fetch.ts ────────────
+# Upstream reaches the network in two places (v1.10.0+):
+#   - fetch-context.ts  risFetch(): default when no per-call override is set
+#   - http.ts           createSessionFetch(): the override used in HTTP mode,
+#                       i.e. what the Docker image actually runs
+# Both must be patched; patching only the first leaves the proxy bypassed in
+# production. The guard below fails the sync if any other direct use appears.
 [ -f src/proxy-fetch.ts ] || die "src/proxy-fetch.ts missing (fork-only file)"
-fc=src/fetch-context.ts
-[ -f "$fc" ] || die "$fc missing (upstream layout changed? re-point the proxy patch)"
-if ! grep -q 'proxyFetch' "$fc"; then
-  python3 - "$fc" <<'PY'
-import sys
-path = sys.argv[1]
-s = open(path).read()
-imp = "import { AsyncLocalStorage } from 'node:async_hooks';\n"
-call = "override === undefined ? fetch(url, init) : override(url, init)"
-if imp not in s or call not in s:
-    sys.exit("fetch-context.ts: anchors not found (upstream layout changed?)")
-s = s.replace(imp, imp + "\nimport { proxyFetch } from './proxy-fetch.js';\n", 1)
-s = s.replace(call, "override === undefined ? proxyFetch(url, init) : override(url, init)", 1)
-open(path, "w").write(s)
+for f in src/fetch-context.ts src/http.ts; do
+  [ -f "$f" ] || die "$f missing (upstream layout changed? re-point the proxy patch)"
+done
+python3 - <<'PY'
+import re, sys
+
+IMPORT = "import { proxyFetch } from './proxy-fetch.js';"
+SIBLING = "./proxy-fetch.js"
+
+def add_import(s, where):
+    """Insert the import in sorted position among './x.js' imports (the repo
+    enforces import-x/order, alphabetized), else after the last import."""
+    if IMPORT in s:
+        return s
+    lines = s.split("\n")
+    stmts, i = [], 0                       # (start, end, module-path)
+    while i < len(lines):
+        if lines[i].startswith("import "):
+            j = i
+            while not lines[j].rstrip().endswith(";"):
+                j += 1
+            m = re.search(r"from\s+'([^']+)';\s*$", lines[j]) or re.search(r"^import\s+'([^']+)';", lines[j])
+            stmts.append((i, j, m.group(1) if m else ""))
+            i = j + 1
+        else:
+            i += 1
+    if not stmts:
+        sys.exit(f"{where}: no import statements found (upstream layout changed?)")
+    siblings = [st for st in stmts if st[2].startswith("./")]
+    after = [st for st in siblings if st[2].lower() > SIBLING]
+    if after:                              # before the first sibling that sorts later
+        lines.insert(after[0][0], IMPORT)
+    elif siblings:                         # after the last sibling
+        lines.insert(siblings[-1][1] + 1, IMPORT)
+    else:                                  # new group after the last import
+        lines[stmts[-1][1] + 1:stmts[-1][1] + 1] = ["", IMPORT]
+    return "\n".join(lines)
+
+def patch(path, pairs):
+    s = open(path).read()
+    if "proxyFetch" in s:
+        return                             # already patched
+    for old, new in pairs:
+        if old in s:
+            s = s.replace(old, new, 1)
+            break
+    else:
+        sys.exit(f"{path}: no known fetch call form found (upstream layout changed?)")
+    open(path, "w").write(add_import(s, path))
+
+patch("src/fetch-context.ts", [
+    # v1.10.0+
+    ("(context?.fetchImpl ?? fetch)(url, init)", "(context?.fetchImpl ?? proxyFetch)(url, init)"),
+    # v1.9.x
+    ("override === undefined ? fetch(url, init) : override(url, init)",
+     "override === undefined ? proxyFetch(url, init) : override(url, init)"),
+])
+patch("src/http.ts", [
+    ("    return fetch(url, init);\n", "    return proxyFetch(url, init);\n"),
+])
 PY
-fi
-# Guard: nothing else in src/ may call the global fetch directly, otherwise it
-# would silently bypass the proxy.
-if grep -rnE '(^|[^.A-Za-z_])fetch\(' src --include='*.ts' \
-     --exclude-dir=__tests__ --exclude=proxy-fetch.ts --exclude=fetch-context.ts \
-     | grep -vE '^\S+:\s*[0-9]+:\s*(//|\*)' ; then
-  die "direct fetch() calls found outside fetch-context.ts — route them through risFetch/proxyFetch"
-fi
+
+# Guard: no other code in src/ may use the global fetch (call, bare reference
+# or globalThis.fetch), otherwise it would silently bypass the proxy.
+python3 - <<'PY'
+import pathlib, re, sys
+bad = []
+call  = re.compile(r"(?<![.\w$])fetch\s*\(")                            # fetch(...)
+bare  = re.compile(r"(\?\?|\|\||[=(,])\s*fetch\b(?!\s*[:?(\w])")        # ?? fetch) / = fetch;
+glob  = re.compile(r"\bglobalThis\.fetch\b|\bwindow\.fetch\b")
+for f in pathlib.Path("src").rglob("*.ts"):
+    if "__tests__" in f.parts or f.name == "proxy-fetch.ts":
+        continue
+    in_block = False
+    for n, line in enumerate(f.read_text().split("\n"), 1):
+        t = line.strip()
+        if in_block:
+            in_block = "*/" not in t
+            continue
+        if t.startswith("/*"):
+            in_block = "*/" not in t
+            continue
+        if t.startswith("//") or t.startswith("*"):
+            continue
+        code = line.split(" //")[0]
+        if call.search(code) or bare.search(code) or glob.search(code):
+            bad.append(f"{f}:{n}: {t}")
+if bad:
+    print("\n".join(bad))
+    sys.exit("direct use of the global fetch found in src/ - route it through proxyFetch")
+PY
 
 # ── 6. package.json: undici dependency + security floor override ────────────
 node - <<'JS'
