@@ -4,7 +4,7 @@ Thank you for your interest in contributing to the RIS MCP Server! This guide wi
 
 ## Prerequisites
 
-- [Node.js](https://nodejs.org/) >= 20.19.0
+- [Node.js](https://nodejs.org/) 22.22.2+ on the 22.x line to match the widget tests in CI. The server and build still support Node 20.19.0.
 - [pnpm](https://pnpm.io/)
 
 ## Getting Started
@@ -36,7 +36,7 @@ Thank you for your interest in contributing to the RIS MCP Server! This guide wi
 
 ## Architecture Overview
 
-The server is built on the [Model Context Protocol SDK](https://modelcontextprotocol.io/) and communicates via **stdio transport** — it reads JSON-RPC messages from stdin and writes responses to stdout.
+The server uses the [Model Context Protocol TypeScript SDK v2](https://ts.sdk.modelcontextprotocol.io/v2/) over stdio and Streamable HTTP. Both transports support 2026-07-28 and the legacy initialization handshake.
 
 ```
 src/
@@ -49,7 +49,7 @@ src/
 ├── helpers.ts      # Shared helpers for tool handlers (param building, error formatting)
 ├── constants.ts    # Static mappings, enum values, config
 └── tools/          # One file per tool — each exports a register function
-    ├── index.ts    # registerAllTools() barrel
+    ├── index.ts    # registerToolsOn() barrel
     ├── bundesrecht.ts
     ├── judikatur.ts
     └── ...
@@ -114,7 +114,8 @@ Run `pnpm run build` after each change (or use `pnpm run dev` in a separate term
 
 ### Language
 
-- **Tool descriptions and error messages** are written in **German** (the target audience is Austrian legal professionals)
+- Write tool titles and user-facing errors in **German**.
+- Write tool descriptions and parameter descriptions in **English**.
 - Code, comments, and documentation are in **English**
 
 ### TypeScript / ESM
@@ -143,7 +144,7 @@ Tests use [Vitest](https://vitest.dev/) and are located in `src/__tests__/`.
 
 | Command | Description |
 |---------|-------------|
-| `pnpm test` | Run all tests |
+| `pnpm test` | Run the offline server tests |
 | `pnpm run test:watch` | Run tests in watch mode |
 | `pnpm run test:coverage` | Run tests with coverage report |
 | `pnpm run test:integration` | Run integration tests (requires network) |
@@ -153,7 +154,7 @@ Tests use [Vitest](https://vitest.dev/) and are located in `src/__tests__/`.
 - Place test files in `src/__tests__/` with the naming pattern `*.test.ts`
 - Co-locate tests with the module they cover (e.g., `client.test.ts` tests `client.ts`)
 - Use descriptive test names that explain the expected behavior
-- Mock external HTTP calls — avoid hitting the real RIS API in unit tests
+- Stub RIS requests in unit and end-to-end tests. Put live checks in `src/__tests__/integration/` and run them with `pnpm run test:integration`.
 
 ## Adding a New Tool
 
@@ -161,59 +162,21 @@ The most common contribution is adding a new RIS tool. Each tool lives in its ow
 
 ### 1. Create the tool file
 
-Create `src/tools/<name>.ts` with this structure:
-
-```typescript
-import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
-import { z } from 'zod';
-import { searchRIS } from '../client.js';
-import {
-  buildBaseParams,
-  addOptionalParams,
-  executeSearchTool,
-  hasAnyParam,
-  createValidationErrorResponse,
-} from '../helpers.js';
-
-export function register<Name>Tool(server: McpServer): void {
-  server.tool(
-    'ris_<name>',
-    'German description of the tool',
-    {
-      // Zod schema for parameters
-      suchworte: z.string().optional().describe('Volltextsuche'),
-      titel: z.string().optional().describe('Suche im Titel'),
-      // ... more params
-    },
-    async (params) => {
-      // 1. Validate that at least one search param is provided
-      if (!hasAnyParam(params, ['suchworte', 'titel'])) {
-        return createValidationErrorResponse(['suchworte', 'titel']);
-      }
-
-      // 2. Build API request params
-      const apiParams = buildBaseParams('ApplikationName', params);
-      addOptionalParams(apiParams, params, ['suchworte', 'titel']);
-
-      // 3. Execute search with standard error handling
-      return executeSearchTool(apiParams, params.response_format);
-    },
-  );
-}
-```
+Use [the ordinance search](src/tools/verordnungen.ts) as a complete example.
+Import `McpServer` from `@modelcontextprotocol/server` and use `registerAppTool`
+from `@modelcontextprotocol/ext-apps/server` for tools with a widget. Other
+tools use `server.registerTool`. Wrap the input and output shapes with
+`z.object(...)`. Pass `ctx.mcpReq.signal` through to each RIS operation.
+Limit free-text inputs with `.max()` and use enums for fixed choices.
+For search tools, keep the read-only annotations, `SEARCH_WIDGET_META` and
+`buildQueryEcho` so the result list can repeat the search on the next page.
 
 ### 2. Register in the barrel file
 
-Add your tool to `src/tools/index.ts`:
-
-```typescript
-import { register<Name>Tool } from './<name>.js';
-
-export function registerAllTools(server: McpServer): void {
-  // ... existing tools
-  register<Name>Tool(server);
-}
-```
+Add the registration to `registerToolsOn` in `src/tools/index.ts` and the tool
+name to `RIS_TOOL_NAMES` in `src/library.ts`. Reuse the supplied document
+service so concurrency and viewer state survive across stateless requests.
+Update the tool lists in `README.md` and `CLAUDE.md`.
 
 ### 3. Write tests
 
@@ -269,6 +232,7 @@ Found a bug or have a feature request? Please [open an issue](../../issues) usin
 Releases are automated via GitHub Actions with [OIDC trusted publishing](https://docs.npmjs.com/trusted-publishers/) — no npm tokens required. Direct pushes to `main` are blocked, so the version bump goes through a pull request like any other change, and the tag is set on the merged commit:
 
 1. On a branch, bump `version` in `package.json` and both `version` fields in `server.json` (`.version` and `.packages[0].version`) to the new number. Do not use `pnpm version` — it would also create a local tag on the unmerged commit.
+   To supply the full GitHub release text, include `.github/release-notes/vx.y.z.md` in the tagged commit. If the file is missing, empty or contains only whitespace, the workflow groups commit titles by type.
 2. Commit as `chore(release): x.y.z (#<PRs since the last release>)`, open a PR, wait for CI, merge.
 3. Tag the merged commit on `main` and push the tag:
 
@@ -278,7 +242,7 @@ Releases are automated via GitHub Actions with [OIDC trusted publishing](https:/
    git push origin vx.y.z
    ```
 
-The tag triggers the release workflow: `pnpm run check` and build, a GitHub Release with notes grouped by commit type, npm publish with provenance, the MCP Registry publish (below), the Docker image to ECR and the gateway deploy — which fails the run if the live `initialize` version does not match the tag. Roll back a deploy by running the "Deploy Gateway" workflow by hand with an existing image tag.
+The tag triggers `pnpm run check`, the build, a GitHub Release, npm publish with provenance, the MCP Registry publish (below), the Docker image push to ECR and the gateway deploy. The deploy verifies the live `initialize` version. For version 2 and later, it also checks `server/discover` and sends a `tools/call` with `Mcp-Name: ris_dokument`. The expected validation error confirms that the named call reached the tool without contacting RIS. Roll back a deploy by running the "Deploy Gateway" workflow by hand with an existing image tag.
 
 ### MCP Registry
 

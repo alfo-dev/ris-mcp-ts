@@ -1,8 +1,7 @@
 import { setTimeout as delay } from 'node:timers/promises';
 
-import { Client } from '@modelcontextprotocol/sdk/client/index.js';
-import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
-import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
+import { Client, InMemoryTransport } from '@modelcontextprotocol/client';
+import { McpServer } from '@modelcontextprotocol/server';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { constructDocumentUrl } from '../client.js';
@@ -240,8 +239,8 @@ describe('document cache and validators', () => {
     const { client } = await session(fetch);
     await client.callTool(byUrl);
     await client.callTool(byUrl);
-    expect(fetch.mock.calls[1][1].headers).toEqual({ 'If-None-Match': '"old"' });
-    expect(fetch.mock.calls[2][1].headers).toBeUndefined();
+    expect(new Headers(fetch.mock.calls[1][1].headers).get('if-none-match')).toBe('"old"');
+    expect(new Headers(fetch.mock.calls[2][1].headers).has('if-none-match')).toBe(false);
     await client.callTool(byUrl);
     expect(fetch).toHaveBeenCalledTimes(4);
   });
@@ -256,7 +255,7 @@ describe('document cache and validators', () => {
       .mockResolvedValueOnce(fresh('Server B'));
     const b = await session(fetch, cache);
     expect((await b.client.callTool(byUrl)).isError).toBe(true);
-    expect(fetch.mock.calls[0][1].headers).toBeUndefined();
+    expect(new Headers(fetch.mock.calls[0][1].headers).has('if-none-match')).toBe(false);
     expect((await b.client.callTool(byUrl)).structuredContent).toMatchObject({
       text: expect.stringContaining('Server B'),
     });
@@ -292,7 +291,7 @@ describe('concurrent calls', () => {
     );
     const { client, stats } = await session(fetch);
     const controller = new AbortController();
-    const first = client.callTool(open, undefined, { signal: controller.signal });
+    const first = client.callTool(open, { signal: controller.signal });
     const second = client.callTool(open);
     await vi.waitFor(() => expect(stats.joined).toBe(1));
     controller.abort();
@@ -313,7 +312,7 @@ describe('concurrent calls', () => {
     );
     const { client } = await session(fetch);
     const controller = new AbortController();
-    const pending = client.callTool(batch(...ids), undefined, { signal: controller.signal });
+    const pending = client.callTool(batch(...ids), { signal: controller.signal });
     await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(4));
     controller.abort();
     await expect(pending).rejects.toThrow();
@@ -402,7 +401,7 @@ it.each([
   await client.callTool(open);
   await client.callTool(open);
   expect(fetch).toHaveBeenCalledTimes(2);
-  expect(fetch.mock.calls[1][1].headers).toBeUndefined();
+  expect(new Headers(fetch.mock.calls[1][1].headers).has('if-none-match')).toBe(false);
 });
 
 it('preserves ordered lookup errors when the fallback returns no matching records', async () => {
