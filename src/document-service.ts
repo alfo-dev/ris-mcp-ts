@@ -3,6 +3,7 @@ import type { CachedDocument, DocumentCache } from './document-cache.js';
 import { loadDocument, type LoadDocumentArgs, type LoadDocumentResult } from './document-loader.js';
 import type { RisStats } from './fetch-context.js';
 import type { CachePolicy } from './http-cache.js';
+import { documentConcurrency } from './ris-scheduler.js';
 import { SingleFlight } from './singleflight.js';
 
 /** Per registration. Never share pending requests or HTTP validators across hosts. */
@@ -10,12 +11,12 @@ export class DocumentService {
   private readonly pending = new SingleFlight<LoadDocumentResult>(() => this.stats.joined++);
   private readonly policies = new WeakMap<CachedDocument, { key: string; policy: CachePolicy }>();
 
-  // Share the four slots across overlapping batches and individual calls.
+  // Overlapping batches and individual calls share these slots.
   private active = 0;
   private readonly queue = new Set<() => void>();
 
   private async acquire(signal: AbortSignal): Promise<void> {
-    if (this.active < 4) {
+    if (this.active < documentConcurrency) {
       this.active++;
       return;
     }
@@ -44,6 +45,7 @@ export class DocumentService {
   constructor(
     private readonly cache: DocumentCache,
     private readonly stats: RisStats,
+    private readonly viewerKeys: 'exact' | 'aliases' = 'aliases',
   ) {}
 
   async load(
@@ -53,11 +55,12 @@ export class DocumentService {
   ): Promise<LoadDocumentResult> {
     signal.throwIfAborted();
     const { dokumentnummer, url, responseFormat } = args;
-    const cacheKey = dokumentnummer || url;
-    if (!cacheKey || (url && !isAllowedUrl(url))) return loadDocument(args, signal);
-    // Number and URL calls render different headers even for the same HTML.
-    // The viewer alone may cross aliases: it needs the original string.
+    const identifier = dokumentnummer || url;
+    if (!identifier || (url && !isAllowedUrl(url))) return loadDocument(args, signal);
     const key = JSON.stringify([dokumentnummer, url, responseFormat]);
+    // A caller can pair any number with an unrelated RIS URL. In a shared
+    // cache that pairing must never replace another reader's number-only view.
+    const cacheKey = this.viewerKeys === 'exact' ? key : identifier;
     let cached: CachedDocument | undefined;
     if (responseFormat === 'markdown') {
       try {
@@ -111,14 +114,15 @@ export class DocumentService {
   }
 
   private store(cacheKey: string, document: CachedDocument, batch: boolean, noStore = false): void {
+    const alias = this.viewerKeys === 'aliases' ? document.sourceUrl : undefined;
     try {
       if (noStore) {
         this.cache.delete?.(cacheKey);
-        this.cache.delete?.(document.sourceUrl);
+        if (alias) this.cache.delete?.(alias);
       } else if (batch) {
-        this.cache.setBatch?.(cacheKey, document, document.sourceUrl);
+        this.cache.setBatch?.(cacheKey, document, alias);
       } else {
-        this.cache.set(cacheKey, document, document.sourceUrl);
+        this.cache.set(cacheKey, document, alias);
       }
     } catch (error) {
       // A broken host cache must not lose a successfully rendered document.
